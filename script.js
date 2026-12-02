@@ -69,6 +69,7 @@ let activeActionIndex = null;
 let isHistoryExpanded = false;
 let mentionRefreshTimer = null;
 let mentionRefreshInProgress = false;
+const quickFilters = new Set();
 const persistedCardSnapshots = new Map();
 const queuedCardSnapshots = new Map();
 let persistQueue = Promise.resolve();
@@ -534,24 +535,85 @@ async function submitSuggestionComment(event, suggestionId) {
 
 function calculateProgress(actions) {
   if (!actions || actions.length === 0) return 0;
-  const completed = actions.filter(a => a.completed).length;
+  const completed = actions.filter(action => getActionStatus(action) === 'Concluída').length;
   return Math.round((completed / actions.length) * 100);
 }
 
 function getCardVisibleAreas(card) {
-  const sharedAreas = String(card.sharedWith || '')
-    .split(',')
-    .map(area => area.trim())
-    .filter(Boolean);
+  return [...new Set([card.area, ...getCardSharedAreas(card)].filter(Boolean))];
+}
 
-  return [...new Set([card.area, ...sharedAreas].filter(Boolean))];
+function getCardSharedAreas(card) {
+  const areas = Array.isArray(card.sharedAreas)
+    ? card.sharedAreas
+    : card.visibility === 'selected'
+      ? []
+      : String(card.sharedWith || '').split(',');
+  const knownAreas = new Set([
+    ...AREAS,
+    ...(window.COMGESTOR_SESSION?.quadrosDestino || []).map(quadro => quadro.nome),
+    ...(window.COMGESTOR_SESSION?.quadrosCompartilhamento || []).map(quadro => quadro.nome),
+  ]);
+  return [...new Set(areas
+    .map(area => String(area).trim())
+    .filter(area => area && area !== 'Equipe' && area !== card.area &&
+      (Array.isArray(card.sharedAreas) || knownAreas.has(area))))];
 }
 
 function getCardProgress(card) {
   if (card.actions && card.actions.length > 0) return calculateProgress(card.actions);
-  if (card.status === 'Em Andamento') return 50;
-  if (card.status === 'Concluídos') return 100;
   return 0;
+}
+
+function getActionStatus(action) {
+  if (action.status) return action.status;
+  return action.completed ? 'Concluída' : 'Em andamento';
+}
+
+function getPlanStatus(actions = []) {
+  if (!actions.length) return { label: 'Sem ações cadastradas', tone: 'neutral' };
+
+  const statuses = actions.map(getActionStatus);
+  const completed = statuses.filter(status => status === 'Concluída').length;
+  const suspended = statuses.filter(status => status === 'Suspensa').length;
+  const cancelled = statuses.filter(status => status === 'Cancelada').length;
+  const inProgress = statuses.filter(status => status === 'Em andamento').length;
+
+  if (completed === statuses.length) return { label: 'Concluído', tone: 'completed' };
+  if (suspended === statuses.length) return { label: 'Suspenso', tone: 'suspended' };
+  if (cancelled === statuses.length) return { label: 'Cancelado', tone: 'cancelled' };
+  if (inProgress) return { label: 'Em andamento', tone: 'in-progress' };
+  if (completed) return { label: 'Parcialmente concluído', tone: 'partial' };
+  if (suspended && cancelled) return { label: 'Suspenso e cancelado', tone: 'partial' };
+  if (suspended) return { label: 'Parcialmente suspenso', tone: 'suspended' };
+  if (cancelled) return { label: 'Parcialmente cancelado', tone: 'cancelled' };
+  return { label: 'Em andamento', tone: 'in-progress' };
+}
+
+function getCardResponsible(card) {
+  return card.responsible || card.responsavel || card.area || currentUserName();
+}
+
+function getCardSharedUsers(card) {
+  const currentResponsible = String(card.responsible || card.responsavel || '').trim().replace(/^@/, '').toLocaleLowerCase();
+  return [...new Set([
+    ...(Array.isArray(card.sharedUsers) ? card.sharedUsers : []),
+    ...String(card.selectedUsers || '')
+    .split(',')
+    .map(item => item.trim().replace(/^@/, ''))
+    .filter(Boolean)
+  ])].filter(user => user.toLocaleLowerCase() !== currentResponsible);
+}
+
+function getActionDeadlineKind(action) {
+  if (getActionStatus(action) === 'Concluída') return 'concluidas';
+  if (!action.dueDate) return 'none';
+  const today = new Date(todayISO() + 'T00:00:00');
+  const due = new Date(action.dueDate + 'T00:00:00');
+  const diff = Math.ceil((due - today) / 86400000);
+  if (diff < 0) return 'atrasado';
+  if (diff <= 3) return 'proximo';
+  return 'emdia';
 }
 
 function getFarolColorClass(pct) {
@@ -593,6 +655,11 @@ function getDeadlineStatus(actions, isCompletedCard) {
 
 function render() {
   const board = document.getElementById('board');
+  const quickFilterBar = document.getElementById('quickFilterBar');
+  if (quickFilterBar) {
+    quickFilterBar.hidden = isArchivedView || isMyActionsView || isTimelineView || isSuggestionView;
+  }
+  document.body.classList.toggle('my-actions-page', isMyActionsView);
   if (isSuggestionView) {
     renderSuggestions();
     return;
@@ -609,17 +676,34 @@ function render() {
     board.style.gridTemplateColumns = 'minmax(0, 1fr)';
     board.innerHTML = `
       <div class="my-actions-panel" data-layout="${myActionsLayout}">
-        <div class="my-actions-toolbar" role="group" aria-label="Visualização das minhas ações">
-          <button type="button" class="my-actions-view-button ${myActionsLayout === 'list' ? 'active' : ''}" aria-pressed="${myActionsLayout === 'list'}" onclick="setMyActionsLayout('list')">☰ Lista</button>
-          <button type="button" class="my-actions-view-button ${myActionsLayout === 'grid' ? 'active' : ''}" aria-pressed="${myActionsLayout === 'grid'}" onclick="setMyActionsLayout('grid')">▦ Grade</button>
+        <div class="my-actions-toolbar">
+          <span class="my-actions-view-label">Visualização</span>
+          <div class="my-actions-view-switch" role="group" aria-label="Visualização das minhas ações">
+            <button type="button" class="my-actions-view-button ${myActionsLayout === 'list' ? 'active' : ''}" aria-pressed="${myActionsLayout === 'list'}" onclick="setMyActionsLayout('list')">☰ Lista</button>
+            <button type="button" class="my-actions-view-button ${myActionsLayout === 'grid' ? 'active' : ''}" aria-pressed="${myActionsLayout === 'grid'}" onclick="setMyActionsLayout('grid')">▦ Grade</button>
+          </div>
         </div>
-        <div class="my-actions-section">
-        <div class="col-head"><span>PENDÊNCIAS DE ${esc(currentUserName().toUpperCase())}</span><span class="count">${actions.length}</span></div>
-        <div class="my-actions-items">${actions.length ? actions.map(({ card, action }) => `<button class="my-action-row" onclick="openCardDetailModal(${card.id})"><strong>${esc(action.title)}</strong><span>${esc(card.title)} · ${esc(card.area)}${card.subarea ? ` / ${esc(card.subarea)}` : ''}</span><small>Prazo: ${esc(action.dueDate)}</small></button>`).join('') : '<p class="empty-state">Nenhuma pendência atribuída a você.</p>'}</div>
-        </div>
-        <div class="my-actions-section">
-        <div class="col-head" style="margin-top:20px;"><span>MENÇÕES E AVISOS PARA VOCÊ</span><span class="count">${mentionCount}</span></div>
-        <div class="my-actions-items">${mentionCount ? mentions.map(item => `<button class="my-action-row" onclick="openMentionedCard(${item.card.id}, ${item.actionIndex ?? 'null'})"><strong>${esc(item.context)}</strong><span>${esc(item.card.title)} · ${esc(item.card.area)}${item.card.subarea ? ` / ${esc(item.card.subarea)}` : ''}</span><small>${esc(item.author || 'Usuário')} · ${esc(item.date || '')}</small><span>${esc(item.preview)}</span></button>`).join('') : '<p class="empty-state">Ninguém mencionou você ainda.</p>'}</div>
+        <div class="my-actions-sections">
+          <section class="my-actions-section" aria-labelledby="myActionsPendingTitle">
+            <div class="my-actions-section-head">
+              <div>
+                <h2 id="myActionsPendingTitle">Pendências de ${esc(currentUserName())}</h2>
+                <p>Ações pelas quais você é responsável.</p>
+              </div>
+              <span class="count">${actions.length}</span>
+            </div>
+            <div class="my-actions-items">${actions.length ? actions.map(({ card, action }) => `<button class="my-action-row" onclick="openCardDetailModal(${card.id})"><strong>${esc(action.title)}</strong><span>${esc(card.title)} · ${esc(card.area)}${card.subarea ? ` / ${esc(card.subarea)}` : ''}</span><small>Prazo: ${esc(action.dueDate)}</small></button>`).join('') : '<div class="my-actions-empty" role="status"><span class="my-actions-empty-icon" aria-hidden="true">✓</span><div><strong>Tudo em dia</strong><p>Nenhuma pendência atribuída a você.</p></div></div>'}</div>
+          </section>
+          <section class="my-actions-section" aria-labelledby="myActionsMentionsTitle">
+            <div class="my-actions-section-head">
+              <div>
+                <h2 id="myActionsMentionsTitle">Menções e avisos</h2>
+                <p>Comentários e atualizações que citam você.</p>
+              </div>
+              <span class="count">${mentionCount}</span>
+            </div>
+            <div class="my-actions-items">${mentionCount ? mentions.map(item => `<button class="my-action-row" onclick="openMentionedCard(${item.card.id}, ${item.actionIndex ?? 'null'})"><strong>${esc(item.context)}</strong><span>${esc(item.card.title)} · ${esc(item.card.area)}${item.card.subarea ? ` / ${esc(item.card.subarea)}` : ''}</span><small>${esc(item.author || 'Usuário')} · ${esc(item.date || '')}</small><span>${esc(item.preview)}</span></button>`).join('') : '<div class="my-actions-empty" role="status"><span class="my-actions-empty-icon mentions" aria-hidden="true">@</span><div><strong>Nenhuma menção por enquanto</strong><p>Você verá aqui os comentários e avisos direcionados a você.</p></div></div>'}</div>
+          </section>
         </div>
       </div>`;
     return;
@@ -653,7 +737,9 @@ function render() {
     const visibleAreas = getCardVisibleAreas(c);
     return visibleAreas.includes(currentArea) &&
       (!c.archived || c.status === 'Suspenso' || c.status === 'Cancelado') &&
-      (!q || c.title.toLowerCase().includes(q) || (c.actions && c.actions.some(a => a.title.toLowerCase().includes(q))));
+      (!q || c.title.toLowerCase().includes(q) || (c.actions && c.actions.some(a => a.title.toLowerCase().includes(q))) ||
+       getCardResponsible(c).toLowerCase().includes(q)) &&
+      matchesQuickFilters(c);
   });
 
   board.innerHTML = COLUMNS.map(col => {
@@ -669,6 +755,34 @@ function render() {
         </div>
       </div>`;
   }).join('');
+}
+
+function toggleQuickFilter(filter) {
+  if (quickFilters.has(filter)) quickFilters.delete(filter);
+  else quickFilters.add(filter);
+  document.querySelectorAll('[data-quick-filter]').forEach(button => {
+    button.classList.toggle('active', quickFilters.has(button.dataset.quickFilter));
+  });
+  render();
+}
+
+function clearQuickFilters() {
+  quickFilters.clear();
+  document.querySelectorAll('[data-quick-filter]').forEach(button => button.classList.remove('active'));
+  render();
+}
+
+function matchesQuickFilters(card) {
+  if (quickFilters.has('responsavel') && !isCurrentUserResponsible(getCardResponsible(card))) return false;
+  if (quickFilters.has('area') && normalizeArea(card.area) !== normalizeArea(currentArea)) return false;
+  if (quickFilters.has('urgencia') && card.urgencia !== 'Sim') return false;
+  if (quickFilters.has('status') && card.status !== 'Em Andamento') return false;
+  const actions = card.actions || [];
+  if (quickFilters.has('concluidas') && !actions.some(action => getActionStatus(action) === 'Concluída')) return false;
+  if (quickFilters.has('suspensas') && !actions.some(action => getActionStatus(action) === 'Suspensa')) return false;
+  if (quickFilters.has('canceladas') && !actions.some(action => getActionStatus(action) === 'Cancelada')) return false;
+  if (quickFilters.has('prazo') && !actions.some(action => ['emdia', 'proximo', 'atrasado'].includes(getActionDeadlineKind(action)))) return false;
+  return true;
 }
 
 function parseTimelineDate(value) {
@@ -1015,17 +1129,14 @@ function cardHTML(c, isArchived = false) {
     : null;
 
   const tagsHTML = (c.tags || []).map(t => `<span class="badge-tag" style="background:${TAG_COLORS[t] || '#64748b'};">${esc(t)}</span>`).join('');
-  const sharedAreas = String(c.sharedWith || '')
-    .split(',')
-    .map(area => area.trim())
-    .filter(Boolean);
-  const sharedAreasLabel = sharedAreas.join(', ');
+  const sharedAreas = getCardSharedAreas(c);
 
   const cardArea = normalizeArea(c.area);
 
   return `
     <div 
       class="card" 
+      data-card-id="${c.id}"
       style="--area-color: ${theme.color}; --area-bg: ${theme.bg};" 
       draggable="true" 
       ondragstart="startCardDrag(event, ${c.id}, this)" 
@@ -1041,18 +1152,20 @@ function cardHTML(c, isArchived = false) {
 
       <div class="badges">
         <span class="badge-area">${esc(cardArea)}</span>
+        <span class="badge responsible-tag">Responsável: ${esc(getCardResponsible(c))}</span>
         <span class="badge ${isUrgent ? 'urgente-sim' : 'urgente-nao'}">Urgência: ${c.urgencia || 'Não'}</span>
         ${c.risco ? `<span class="badge gray">Risco: ${esc(c.risco)}</span>` : ''}
         ${c.esforco ? `<span class="badge gray">Esforço: ${esc(c.esforco)}</span>` : ''}
         ${tagsHTML}
         ${c.subarea ? `<span class="badge gray">↳ ${esc(c.subarea)}</span>` : ''}
-        ${sharedAreas.length ? `<span class="badge mirrored" title="Compartilhado com a área: ${esc(sharedAreasLabel)}">Compartilhado com a área: ${esc(sharedAreasLabel)}</span>` : ''}
-        <span class="badge gray">Criado em: ${formatDate(c.createdAt)}</span>
+        ${sharedAreas.map(area => `<span class="badge area-share-tag" title="Compartilhado com a área ${esc(area)}">${esc(area)}</span>`).join('')}
+        ${c.actions && c.actions.length ? `<span class="badge plan-status-card ${getPlanStatus(c.actions).tone}">Plano: ${esc(getPlanStatus(c.actions).label)}</span>` : ''}
+        <span class="badge gray">Criado em: ${formatCardCreatedDate(c.createdAt)}</span>
         ${activeDays !== null ? `<span class="badge active-alert">⏱ ${activeDays} ${activeDays === 1 ? 'dia' : 'dias'} em andamento</span>` : ''}
         <span class="badge gray">☑ ${c.actions ? c.actions.length : 0} ações</span>
       </div>
 
-      <div class="progress-container">
+      ${c.actions && c.actions.length ? `<div class="progress-container">
         <div class="progress-label">
           <span>Andamento</span>
           <span class="progress-percentage">${pct}%</span>
@@ -1060,7 +1173,7 @@ function cardHTML(c, isArchived = false) {
         <div class="progress-bar">
           <div class="progress-fill ${farolClass}" style="width: ${pct}%"></div>
         </div>
-      </div>
+      </div>` : ''}
 
       ${isArchived ? `
         <div style="margin-top:12px;">
@@ -1073,38 +1186,23 @@ function openCardDetailModal(id) {
   activeCardId = id;
   const card = cards.find(c => c.id === id);
   if (!card) return;
-  if (card.status === 'A Fazer') {
-    if (cards.filter(item => item.area === card.area && item.status === 'Em Andamento' && !item.archived).length >= ACTIVE_CARD_LIMIT) {
-      toast(`A área ${card.area} já atingiu o limite de ${ACTIVE_CARD_LIMIT} cards em andamento.`);
-    } else {
-      addHistory(card, 'Movido de A Fazer para Em Andamento');
-      card.inProgressSince = todayISO();
-      card.status = 'Em Andamento';
-
-      if (card.mirrorGroupId) {
-        cards.forEach(item => {
-          if (item.mirrorGroupId === card.mirrorGroupId) {
-            item.status = 'Em Andamento';
-            item.archived = false;
-            item.inProgressSince = card.inProgressSince;
-          }
-        });
-      }
-
-      saveStorage();
-      render();
-    }
-  }
-
   const areaTheme = getAreaTheme(getCardOriginArea(card));
   document.getElementById('detailHeader').style.background = areaTheme.color;
-  document.getElementById('detailHeaderStatus').textContent = card.status.toUpperCase();
+  document.getElementById('detailStatusSelect').value = card.status;
   const detailTitle = document.getElementById('detailTitle');
   detailTitle.textContent = card.title;
   detailTitle.dataset.cardId = String(card.id);
   document.getElementById('detailDesc').value = card.desc || '';
   renderCardTags(card.tags || []);
-  document.getElementById('detailMeta').innerHTML = `<span><b>Área:</b> ${esc(card.area)}${card.subarea ? ` / ${esc(card.subarea)}` : ''}</span><span><b>Criado em:</b> ${formatDate(card.createdAt)} por ${esc(card.creator || currentUserName())}</span>`;
+  const sharedUsers = getCardSharedUsers(card);
+  const sharedAreas = getCardSharedAreas(card);
+  document.getElementById('detailMeta').innerHTML = `
+    <span><b>Responsável atual:</b> <span class="responsible-current-tag">${esc(getCardResponsible(card))}</span></span>
+    <span><b>Área:</b> ${esc(card.area)}${card.subarea ? ` / ${esc(card.subarea)}` : ''}</span>
+    <span><b>Criado em:</b> ${formatCardCreatedDate(card.createdAt)} por ${esc(card.creator || currentUserName())}</span>
+    ${sharedAreas.length ? `<span><b>Áreas compartilhadas:</b> ${sharedAreas.map(area => `<span class="tag-token">${esc(area)}</span>`).join('')}</span>` : ''}
+    ${sharedUsers.length ? `<details class="shared-users"><summary>Usuários com acesso compartilhado (${sharedUsers.length})</summary>${sharedUsers.map(user => `<span class="tag-token user-tag">${esc(user)}</span>`).join('')}</details>` : ''}
+  `;
   setHistoryExpanded(false);
   renderHistory(card);
 
@@ -1182,7 +1280,16 @@ function stripMarkup(value) {
 }
 
 function renderDetailActions(card) {
+  const actions = card.actions || [];
   const progress = getCardProgress(card);
+  const planStatus = getPlanStatus(actions);
+  const progressContainer = document.getElementById('detailActionProgress');
+  if (progressContainer) progressContainer.style.display = actions.length ? 'block' : 'none';
+  const planStatusElement = document.getElementById('detailPlanStatus');
+  if (planStatusElement) {
+    planStatusElement.textContent = planStatus.label;
+    planStatusElement.className = `plan-status-badge ${planStatus.tone}`;
+  }
   const progressFill = document.getElementById('detailActionProgressFill');
   const progressValue = document.getElementById('detailActionProgressValue');
   progressFill.style.width = `${progress}%`;
@@ -1190,15 +1297,21 @@ function renderDetailActions(card) {
   progressValue.textContent = `${progress}%`;
 
   const actionsList = document.getElementById('detailActionsList');
-  if (card.actions && card.actions.length > 0) {
-    actionsList.innerHTML = card.actions.map((a, idx) => `
+  if (actions.length > 0) {
+    actionsList.innerHTML = actions.map((a, idx) => `
       <div class="action-item action-item-clickable" onclick="openActionDetail(${idx})">
         <div style="font-weight: bold; font-size: 13px; display:flex; align-items:center; gap:8px;">
           <input type="checkbox" ${a.completed ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleModalAction(${idx})">
           <span style="${a.completed ? 'text-decoration:line-through; color:var(--muted)' : ''}">${esc(a.title)}</span>
+          <span class="action-status-tag">${esc(getActionStatus(a))}</span>
         </div>
         <div style="font-size: 11px; color: var(--muted); margin-top: 2px;">
           Resp: <b>${esc(a.responsible)}</b> | Prazo: ${a.dueDate} (${a.days} dias)
+        </div>
+        <div class="action-management">
+          <button type="button" class="ghost" onclick="event.stopPropagation(); editAction(${idx})">Editar</button>
+          ${getActionStatus(a) !== 'Suspensa' ? `<button type="button" class="ghost" onclick="event.stopPropagation(); setActionStatus(${idx}, 'Suspensa')">Suspender</button>` : `<button type="button" class="ghost" onclick="event.stopPropagation(); setActionStatus(${idx}, 'Em andamento')">Retomar</button>`}
+          ${getActionStatus(a) !== 'Cancelada' ? `<button type="button" class="ghost" onclick="event.stopPropagation(); setActionStatus(${idx}, 'Cancelada')">Cancelar</button>` : ''}
         </div>
         ${activeActionIndex === idx ? renderInlineActionDetail(a, idx) : ''}
       </div>
@@ -1452,8 +1565,9 @@ function toggleModalAction(idx) {
       openCardDetailModal(activeCardId);
       return;
     }
-    card.actions[idx].completed = !card.actions[idx].completed;
     const action = card.actions[idx];
+    action.completed = !action.completed;
+    action.status = action.completed ? 'Concluída' : 'Em andamento';
     addHistory(card, `${action.completed ? 'Plano de ação concluído' : 'Plano de ação reaberto'}: ${action.title}`, currentUserName());
     syncCardStatusWithActions(card);
     
@@ -1471,6 +1585,78 @@ function toggleModalAction(idx) {
     openCardDetailModal(activeCardId);
     render();
   }
+}
+
+function changeCardStatusFromDetail(targetStatus) {
+  const card = cards.find(item => item.id === activeCardId);
+  if (!card || card.status === targetStatus) return;
+  if (targetStatus === 'Em Andamento' && cards.filter(item => item.area === card.area && item.status === 'Em Andamento' && !item.archived).length >= ACTIVE_CARD_LIMIT) {
+    toast(`A área ${card.area} já atingiu o limite de ${ACTIVE_CARD_LIMIT} cards em andamento.`);
+    document.getElementById('detailStatusSelect').value = card.status;
+    return;
+  }
+  if (targetStatus === 'Concluídos' && card.creator !== currentUserEmail() && card.creator !== currentUserName()) {
+    toast(`Somente ${card.creator || 'quem criou o card'} pode concluir este card.`);
+    document.getElementById('detailStatusSelect').value = card.status;
+    return;
+  }
+  addHistory(card, `Movido de ${card.status} para ${targetStatus}`, currentUserName());
+  card.status = targetStatus;
+  card.archived = targetStatus === 'Suspenso';
+  card.inProgressSince = targetStatus === 'Em Andamento' ? todayISO() : '';
+  if (card.mirrorGroupId) {
+    cards.forEach(item => {
+      if (item.mirrorGroupId === card.mirrorGroupId) {
+        item.status = targetStatus;
+        item.archived = card.archived;
+        item.inProgressSince = card.inProgressSince;
+      }
+    });
+  }
+  saveStorage();
+  openCardDetailModal(card.id);
+  render();
+}
+
+function setActionStatus(index, status) {
+  const card = cards.find(item => item.id === activeCardId);
+  const action = card?.actions?.[index];
+  if (!action) return;
+  const anterior = getActionStatus(action);
+  action.status = status;
+  action.completed = status === 'Concluída';
+  action.updatedAt = formatDateTime(new Date());
+  addHistory(card, `Status da ação alterado de ${anterior} para ${status}: ${action.title}`, currentUserName(), action.updatedAt);
+  syncCardStatusWithActions(card);
+  saveStorage();
+  openCardDetailModal(card.id);
+  render();
+  toast(`Ação marcada como ${status.toLowerCase()}.`);
+}
+
+function editAction(index) {
+  const card = cards.find(item => item.id === activeCardId);
+  const action = card?.actions?.[index];
+  if (!action) return;
+  const title = window.prompt('Descrição da ação', action.title);
+  if (title === null) return;
+  const responsible = window.prompt('Responsável pela ação', action.responsible || '');
+  if (responsible === null) return;
+  const dueDate = window.prompt('Prazo da ação (AAAA-MM-DD)', action.dueDate || todayISO());
+  if (dueDate === null) return;
+  if (!title.trim() || !responsible.trim()) {
+    toast('Descrição e responsável são obrigatórios.');
+    return;
+  }
+  action.title = title.trim();
+  action.responsible = responsible.trim();
+  action.dueDate = dueDate.trim();
+  action.updatedAt = formatDateTime(new Date());
+  addHistory(card, `Ação editada: ${action.title}`, currentUserName(), action.updatedAt);
+  saveStorage();
+  openCardDetailModal(card.id);
+  render();
+  toast('Ação atualizada.');
 }
 
 function syncCardStatusWithActions(card) {
@@ -2309,6 +2495,7 @@ function openForm(id = null) {
   document.getElementById('fSubarea').value = card?.subarea || '';
   renderSubareaOptions();
   document.getElementById('fCreator').value = card?.creator || window.COMGESTOR_SESSION?.usuario?.email || '';
+  document.getElementById('fResponsible').value = card ? getCardResponsible(card) : currentArea;
   document.getElementById('fUrgencia').value = card?.urgencia || 'Não';
   document.getElementById('fVisibility').value = card?.visibility || 'area';
   document.getElementById('fSelectedUsers').value = card?.selectedUsers || '';
@@ -2336,6 +2523,7 @@ function closeAll() {
   closeActionDetail();
   closeTransferModal();
   closeShareModal();
+  closeShareUserModal();
   closeCardDetailModal();
 }
 
@@ -2359,6 +2547,8 @@ function saveCard() {
   const title = document.getElementById('fTitle').value.trim();
 
   if (!title) { toast('O título é obrigatório.'); return; }
+  const responsible = document.getElementById('fResponsible').value.trim();
+  if (!responsible) { toast('Informe o responsável atual pelo card.'); return; }
   const currentCard = id ? cards.find(c => c.id === id) : null;
   const mirrorGroupId = currentCard?.mirrorGroupId || null;
   const cardArea = currentCard?.area || document.getElementById('fArea').value;
@@ -2393,13 +2583,17 @@ function saveCard() {
     colorArea,
     subarea: document.getElementById('fSubarea').value.trim(),
     creator,
+    responsible,
     createdAt: currentCard?.createdAt || todayISO(),
     urgencia: document.getElementById('fUrgencia').value,
     risco: currentCard?.risco || '',
     esforco: currentCard?.esforco || '',
     visibility,
     selectedUsers,
-    sharedWith: currentCard?.sharedWith || (document.getElementById('fVisibility').value === 'area' ? 'Equipe' : document.getElementById('fSelectedUsers').value),
+    sharedWith: currentCard?.sharedWith || '',
+    sharedAreas: currentCard?.sharedAreas || getCardSharedAreas(currentCard || {}),
+    sharedUsers: currentCard?.sharedUsers || [],
+    _responsavelAtualId: currentCard?._responsavelAtualId,
     actions: currentCard?.actions || [],
     status: finalStatus,
     inProgressSince: currentCard?.inProgressSince || (finalStatus === 'Em Andamento' ? todayISO() : ''),
@@ -2499,7 +2693,12 @@ function handleDrop(e, targetStatus) {
   const transferredId = e.dataTransfer ? e.dataTransfer.getData('text/plain') : '';
   const id = draggedCardId || Number(transferredId);
   const card = cards.find(c => c.id === id);
-  if (card && card.status !== targetStatus) {
+  if (!card) {
+    draggedCardId = null;
+    return;
+  }
+
+  if (card.status !== targetStatus) {
     if (targetStatus === 'Em Andamento' && cards.filter(item => item.area === card.area && item.status === 'Em Andamento' && !item.archived).length >= ACTIVE_CARD_LIMIT) {
       toast(`A área ${card.area} já atingiu o limite de ${ACTIVE_CARD_LIMIT} cards em andamento.`);
       draggedCardId = null;
@@ -2510,25 +2709,64 @@ function handleDrop(e, targetStatus) {
       draggedCardId = null;
       return;
     }
-    addHistory(card, `Movido de ${card.status} para ${targetStatus}`);
+  }
+
+  const targetCardElement = e.target.closest?.('[data-card-id]') ||
+    document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-card-id]');
+  const targetCard = targetCardElement
+    ? cards.find(item => item.id === Number(targetCardElement.dataset.cardId))
+    : null;
+  const placeBeforeTarget = targetCardElement &&
+    e.clientY < targetCardElement.getBoundingClientRect().top + targetCardElement.getBoundingClientRect().height / 2;
+  const oldStatus = card.status;
+  const oldIndex = cards.indexOf(card);
+  cards.splice(oldIndex, 1);
+
+  let insertionIndex = cards.length;
+  if (targetCard && targetCard !== card && targetCard.status === targetStatus) {
+    insertionIndex = cards.indexOf(targetCard) + (placeBeforeTarget ? 0 : 1);
+  } else {
+    const cardsInColumn = cards.filter(item => item.status === targetStatus);
+    if (cardsInColumn.length) insertionIndex = cards.indexOf(cardsInColumn[cardsInColumn.length - 1]) + 1;
+  }
+  cards.splice(insertionIndex, 0, card);
+
+  if (oldStatus !== targetStatus) {
+    addHistory(card, `Movido de ${oldStatus} para ${targetStatus}`);
     card.inProgressSince = targetStatus === 'Em Andamento' ? todayISO() : '';
     card.status = targetStatus;
     card.archived = targetStatus === 'Suspenso';
-
     if (card.mirrorGroupId) {
-      cards.forEach(c => {
-        if (c.mirrorGroupId === card.mirrorGroupId) {
-          c.status = targetStatus;
-          c.archived = card.archived;
-          c.inProgressSince = card.inProgressSince;
+      cards.forEach(item => {
+        if (item.mirrorGroupId === card.mirrorGroupId) {
+          item.status = targetStatus;
+          item.archived = card.archived;
+          item.inProgressSince = card.inProgressSince;
         }
       });
     }
-
-    saveStorage();
-    render();
   }
+
+  saveStorage();
+  render();
+  const beforeCard = targetCard && targetCard !== card && targetCard.status === targetStatus && placeBeforeTarget
+    ? targetCard
+    : cards.slice(insertionIndex + 1).find(item => item.status === targetStatus);
+  persistCardOrder(card, targetStatus, beforeCard).catch(error => {
+    console.error('Não foi possível salvar a ordem do card.', error);
+    toast(error instanceof Error ? error.message : 'Não foi possível salvar a ordem do card.');
+  });
   draggedCardId = null;
+}
+
+async function persistCardOrder(card, status, beforeCard) {
+  await persistQueue;
+  if (!card._convexId) throw new Error('O card ainda não foi salvo no Convex.');
+  const sameBoardAnchor = beforeCard?._convexId &&
+    beforeCard._convexBoardId === card._convexBoardId
+    ? beforeCard._convexId
+    : undefined;
+  await window.ComGestorConvex.reordenarCard(card._convexId, status, sameBoardAnchor);
 }
 
 function addHistory(card, text, author = currentUserName(), date = formatDateTime(new Date())) {
@@ -2553,10 +2791,13 @@ function getAreaTheme(area) {
 }
 
 function transferCard(card, targetArea) {
+  const previousArea = card.area;
   addHistory(card, `Transferido de ${card.area} para ${targetArea}`);
   card.area = targetArea;
   card.colorArea = targetArea;
-  card.sharedWith = '';
+  if (!card._responsavelAtualId && (!card.responsible || card.responsible === previousArea)) {
+    card.responsible = targetArea;
+  }
 }
 
 function moveCardToArea(card, targetArea) {
@@ -2583,7 +2824,7 @@ function openShareCard() {
   const options = window.COMGESTOR_SESSION.quadrosCompartilhamento
     .map(quadro => quadro.nome)
     .filter(area => area !== card.area);
-  const currentSharedValue = String(card.sharedWith || '').split(',').map(item => item.trim()).filter(Boolean).find(area => AREAS.includes(area) && area !== card.area);
+  const currentSharedValue = getCardSharedAreas(card).find(area => options.includes(area));
 
   select.innerHTML = options.map(area => `<option value="${area}">${area}</option>`).join('');
   if (currentSharedValue) {
@@ -2640,7 +2881,8 @@ async function confirmShareCard() {
   }
 
   const colorAreaBeforeShare = getCardOriginArea(card);
-  card.sharedWith = value.trim();
+  card.sharedAreas = [...new Set([...getCardSharedAreas(card), value.trim()])];
+  card.sharedWith = card.sharedAreas.join(', ');
   card.colorArea = colorAreaBeforeShare;
   addHistory(card, `Compartilhado com ${card.sharedWith}`);
   saveStorage();
@@ -2650,14 +2892,97 @@ async function confirmShareCard() {
   toast(`Card compartilhado com ${card.sharedWith}.`);
 }
 
-function openTransferCard() {
-  if (!window.ComGestorConvex.exigirPermissao('CARD_TRANSFERIR')) return;
+function openShareUserCard() {
+  if (!window.ComGestorConvex.exigirPermissao('COMPARTILHAMENTO_GERENCIAR')) return;
   const card = cards.find(item => item.id === activeCardId);
   if (!card) return;
+  const select = document.getElementById('shareUserSelect');
+  if (!select) {
+    toast('Modal de compartilhamento indisponível.');
+    return;
+  }
+  const alreadyShared = new Set(getCardSharedUsers(card).map(name => name.toLocaleLowerCase()));
+  const users = MENTION_USERS.filter(user =>
+    user.email !== currentUserEmail() && !alreadyShared.has(user.name.toLocaleLowerCase())
+  );
+  select.innerHTML = users.map(user =>
+    `<option value="${esc(user.id)}">${esc(user.name)} · ${esc(user.area)}</option>`
+  ).join('');
+  if (!users.length) {
+    toast('Todos os usuários disponíveis já têm acesso ao card.');
+    return;
+  }
+  document.getElementById('overlay').classList.add('open');
+  document.getElementById('shareUserModal').classList.add('open');
+}
+
+function closeShareUserModal() {
+  document.getElementById('shareUserModal').classList.remove('open');
+  if (!document.getElementById('cardDetailModal').classList.contains('open')) {
+    document.getElementById('overlay').classList.remove('open');
+  }
+}
+
+async function confirmShareUserCard() {
+  if (!window.ComGestorConvex.exigirPermissao('COMPARTILHAMENTO_GERENCIAR')) return;
+  const card = cards.find(item => item.id === activeCardId);
+  const userId = document.getElementById('shareUserSelect').value;
+  const user = MENTION_USERS.find(item => item.id === userId);
+  if (!card || !user) {
+    toast('Selecione um usuário válido para compartilhar.');
+    return;
+  }
+  try {
+    await persistQueue;
+    if (!card._convexId) throw new Error('O card ainda não foi salvo no Convex.');
+    await window.ComGestorConvex.compartilharComUsuario(card._convexId, user.id);
+  } catch (error) {
+    console.error('Não foi possível compartilhar o card com o usuário.', error);
+    toast(error instanceof Error ? error.message : 'Não foi possível compartilhar o card.');
+    return;
+  }
+
+  card.sharedUsers = [...new Set([...getCardSharedUsers(card), user.name])];
+  if (card.visibility === 'selected') {
+    const selecionados = String(card.selectedUsers || '').split(',').map(item => item.trim()).filter(Boolean);
+    if (!selecionados.some(item => item.replace(/^@/, '').toLocaleLowerCase() === user.name.toLocaleLowerCase())) {
+      selecionados.push(`@${user.name}`);
+    }
+    card.selectedUsers = selecionados.join(', ');
+  }
+  addHistory(card, `Card compartilhado com o usuário ${user.name}`);
+  saveStorage();
+  closeShareUserModal();
+  openCardDetailModal(card.id);
+  render();
+  toast(`Card compartilhado com ${user.name}.`);
+}
+
+function openTransferCard() {
+  const card = cards.find(item => item.id === activeCardId);
+  if (!card) return;
+  const podeTransferirArea = window.ComGestorConvex.temPermissao('CARD_TRANSFERIR');
+  const podeAtribuirUsuario = window.ComGestorConvex.temPermissao('CARD_EDITAR');
+  if (!podeTransferirArea && !podeAtribuirUsuario) {
+    toast('Você não tem permissão para transferir a responsabilidade.');
+    return;
+  }
   const select = document.getElementById('transferAreaSelect');
-  select.innerHTML = window.COMGESTOR_SESSION.quadrosDestino
-    .filter(quadro => quadro.nome !== card.area)
-    .map(quadro => `<option value="${quadro.nome}">${quadro.nome}</option>`).join('');
+  const areas = podeTransferirArea
+    ? window.COMGESTOR_SESSION.quadrosDestino.filter(quadro => quadro.nome !== card.area)
+    : [];
+  const users = podeAtribuirUsuario
+    ? MENTION_USERS.filter(user => user.email !== currentUserEmail())
+    : [];
+  const canReturnToArea = podeAtribuirUsuario && getCardResponsible(card) !== card.area;
+  select.innerHTML = [
+    areas.length ? `<optgroup label="Transferir para área">${areas.map(quadro => `<option value="area|${esc(quadro.nome)}">Área: ${esc(quadro.nome)}</option>`).join('')}</optgroup>` : '',
+    podeAtribuirUsuario ? `<optgroup label="Responsável atual">${canReturnToArea ? `<option value="area|${esc(card.area)}">Transferir para a área: ${esc(card.area)}</option>` : ''}${users.map(user => `<option value="user|${esc(user.id)}">${esc(user.name)} · ${esc(user.area)}</option>`).join('')}</optgroup>` : '',
+  ].join('');
+  if (!select.options.length) {
+    toast('Não há áreas ou usuários disponíveis para transferência.');
+    return;
+  }
   document.getElementById('overlay').classList.add('open');
   document.getElementById('transferModal').classList.add('open');
 }
@@ -2669,26 +2994,92 @@ function closeTransferModal() {
   }
 }
 
-function confirmTransferCard() {
-  if (!window.ComGestorConvex.exigirPermissao('CARD_TRANSFERIR')) return;
+async function confirmTransferCard() {
   const card = cards.find(item => item.id === activeCardId);
-  const targetArea = document.getElementById('transferAreaSelect').value;
-  if (!card || !targetArea) return;
-  transferCard(card, targetArea);
-  saveStorage();
-  closeTransferModal();
-  currentArea = targetArea;
-  showMainBoardUI();
-  renderAreaPills();
-  openCardDetailModal(card.id);
-  render();
-  toast(`Card transferido para ${targetArea}.`);
+  const [kind, value] = document.getElementById('transferAreaSelect').value.split('|');
+  if (!card || !kind || !value) return;
+
+  if (kind === 'area') {
+    if (value === card.area) {
+      if (!window.ComGestorConvex.exigirPermissao('CARD_EDITAR')) return;
+      try {
+        await persistQueue;
+        if (!card._convexId) throw new Error('O card ainda não foi salvo no Convex.');
+        await window.ComGestorConvex.atribuirResponsavel(card._convexId, null);
+      } catch (error) {
+        console.error('Não foi possível transferir a responsabilidade para a área.', error);
+        toast(error instanceof Error ? error.message : 'Não foi possível alterar o responsável.');
+        return;
+      }
+      card.responsible = value;
+      card._responsavelAtualId = undefined;
+      addHistory(card, `Responsabilidade transferida para a área ${value}`);
+      saveStorage();
+      closeTransferModal();
+      openCardDetailModal(card.id);
+      render();
+      toast(`Responsabilidade transferida para a área ${value}.`);
+      return;
+    }
+
+    if (!window.ComGestorConvex.exigirPermissao('CARD_TRANSFERIR')) return;
+    const quadro = window.COMGESTOR_SESSION.quadrosDestino.find(item => item.nome === value);
+    if (!quadro) {
+      toast('A área selecionada não está disponível.');
+      return;
+    }
+    transferCard(card, value);
+    saveStorage();
+    closeTransferModal();
+    currentArea = value;
+    showMainBoardUI();
+    renderAreaPills();
+    openCardDetailModal(card.id);
+    render();
+    toast(`Card transferido para a área ${value}.`);
+    return;
+  }
+
+  if (kind === 'user') {
+    if (!window.ComGestorConvex.exigirPermissao('CARD_EDITAR')) return;
+    const user = MENTION_USERS.find(item => item.id === value);
+    if (!user) {
+      toast('O usuário selecionado não está disponível.');
+      return;
+    }
+    try {
+      await persistQueue;
+      if (!card._convexId) throw new Error('O card ainda não foi salvo no Convex.');
+      await window.ComGestorConvex.atribuirResponsavel(card._convexId, user.id);
+    } catch (error) {
+      console.error('Não foi possível transferir a responsabilidade ao usuário.', error);
+      toast(error instanceof Error ? error.message : 'Não foi possível alterar o responsável.');
+      return;
+    }
+    card.responsible = user.name;
+    card._responsavelAtualId = user.id;
+    addHistory(card, `Responsabilidade transferida para ${user.name}`);
+    saveStorage();
+    closeTransferModal();
+    openCardDetailModal(card.id);
+    render();
+    toast(`Responsabilidade transferida para ${user.name}.`);
+  }
 }
 
 function formatDate(dateValue) {
   if (!dateValue) return 'não informado';
   const date = new Date(`${dateValue}T00:00:00`);
   return Number.isNaN(date.getTime()) ? dateValue : date.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long' });
+}
+
+function formatCardCreatedDate(dateValue) {
+  if (!dateValue) return 'não informado';
+  const raw = String(dateValue);
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00` : raw);
+  return Number.isNaN(date.getTime())
+    ? raw
+    : date.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
 }
 
 function formatDateTime(date) {

@@ -725,6 +725,14 @@ export const seedData = {
    "area": "AREA_016",
    "perfil": "PERFIL_003",
    "ativo": true
+  },
+  {
+   "organizacao": "ORG_001",
+   "email": "aline.vargas@hc.fm.usp.br",
+   "nome": "Aline Vargas Virgilio",
+   "area": "AREA_015",
+   "perfil": "PERFIL_003",
+   "ativo": true
   }
  ]
 } as const;

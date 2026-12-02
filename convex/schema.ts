@@ -86,6 +86,7 @@ export default defineSchema({
     origin_quadro_id: v.id("quadros"), // onde foi criado; nunca muda
     subarea_id: v.optional(v.id("subareas")),
     criado_por_id: v.id("usuarios"),
+    responsavel_atual_id: v.optional(v.id("usuarios")),
     responsavel_conclusao_id: v.optional(v.id("usuarios")),
     titulo: v.string(),
     descricao: v.optional(v.string()),
@@ -106,6 +107,7 @@ export default defineSchema({
   })
     .index("by_quadro_status_ordem", ["quadro_id", "status_id", "ordem"])
     .index("by_criado_por", ["criado_por_id"])
+    .index("by_responsavel_atual", ["responsavel_atual_id"])
     .index("by_subarea", ["subarea_id"]),
 
   acoes: defineTable({

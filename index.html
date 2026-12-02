@@ -58,6 +58,17 @@
       </div>
       <button class="primary" data-requires-permission="CARD_CRIAR" onclick="openForm()">＋ Novo Card</button>
     </div>
+    <div class="quick-filter-bar" id="quickFilterBar" aria-label="Filtros rápidos">
+      <button type="button" class="quick-filter" data-quick-filter="responsavel" onclick="toggleQuickFilter('responsavel')">Responsável</button>
+      <button type="button" class="quick-filter" data-quick-filter="area" onclick="toggleQuickFilter('area')">Área responsável</button>
+      <button type="button" class="quick-filter" data-quick-filter="urgencia" onclick="toggleQuickFilter('urgencia')">Urgência</button>
+      <button type="button" class="quick-filter" data-quick-filter="status" onclick="toggleQuickFilter('status')">Status da atividade</button>
+      <button type="button" class="quick-filter" data-quick-filter="prazo" onclick="toggleQuickFilter('prazo')">Prazo</button>
+      <button type="button" class="quick-filter" data-quick-filter="concluidas" onclick="toggleQuickFilter('concluidas')">Ações concluídas</button>
+      <button type="button" class="quick-filter" data-quick-filter="suspensas" onclick="toggleQuickFilter('suspensas')">Ações suspensas</button>
+      <button type="button" class="quick-filter" data-quick-filter="canceladas" onclick="toggleQuickFilter('canceladas')">Ações canceladas</button>
+      <button type="button" class="quick-filter clear" onclick="clearQuickFilters()">Limpar filtros</button>
+    </div>
 
     <div class="suggestion-toolbar" id="suggestionToolbar" hidden>
       <label class="suggestion-search">
@@ -121,12 +132,12 @@
 <div class="modal" id="transferModal">
   <div class="action-detail-head">
     <div>
-      <span class="eyebrow">Transferência</span>
-      <h3>Enviar card para outra área</h3>
+      <span class="eyebrow">Responsabilidade</span>
+      <h3>Transferir responsabilidade</h3>
     </div>
     <button class="ghost" onclick="closeTransferModal()" aria-label="Fechar transferência">×</button>
   </div>
-  <p class="location-help">O card deixa a área atual e passa a usar a cor da nova área.</p>
+  <p class="location-help">Escolha uma área para transferir o card ou uma pessoa para assumir a responsabilidade atual.</p>
   <select id="transferAreaSelect" class="location-search-input"></select>
   <button class="primary" style="width:100%;" onclick="confirmTransferCard()">Confirmar transferência</button>
 </div>
@@ -144,9 +155,31 @@
   <button class="primary" style="width:100%;" onclick="confirmShareCard()">Confirmar compartilhamento</button>
 </div>
 
+<div class="modal" id="shareUserModal">
+  <div class="action-detail-head">
+    <div>
+      <span class="eyebrow">Compartilhamento</span>
+      <h3>Compartilhar com usuário</h3>
+    </div>
+    <button class="ghost" onclick="closeShareUserModal()" aria-label="Fechar compartilhamento">×</button>
+  </div>
+  <p class="location-help">A pessoa terá acesso de leitura ao card, sem substituir o responsável atual.</p>
+  <select id="shareUserSelect" class="location-search-input"></select>
+  <button class="primary" style="width:100%;" onclick="confirmShareUserCard()">Compartilhar com usuário</button>
+</div>
+
 <div class="card-detail-modal" id="cardDetailModal">
   <div class="detail-header" id="detailHeader">
-    <div class="detail-header-status" id="detailHeaderStatus">A FAZER</div>
+    <div class="detail-status-picker">
+      <label for="detailStatusSelect">Status</label>
+      <select id="detailStatusSelect" onchange="changeCardStatusFromDetail(this.value)">
+        <option>A Fazer</option>
+        <option>Em Andamento</option>
+        <option value="Concluídos">Concluído</option>
+        <option>Suspenso</option>
+        <option>Cancelado</option>
+      </select>
+    </div>
     <div class="detail-header-actions">
       <span onclick="editCurrentCardFromModal()" title="Editar Card">✏️</span>
       <span onclick="openSettings()" title="Configuração">⚙️</span>
@@ -162,8 +195,9 @@
 
       <div class="quick-btns">
         <button type="button" id="tagsTrigger" class="quick-btn" onclick="event.stopPropagation(); openPopover('popoverTags')">🏷️ Etiquetas</button>
-        <button type="button" class="quick-btn" onclick="openShareCard()">↗ Compartilhar</button>
-        <button type="button" class="quick-btn" onclick="openTransferCard()">⇄ Transferir</button>
+        <button type="button" class="quick-btn" onclick="openShareCard()">↗ Compartilhar com área</button>
+        <button type="button" class="quick-btn" onclick="openShareUserCard()">👤 Compartilhar com usuário</button>
+        <button type="button" class="quick-btn" onclick="openTransferCard()">⇄ Transferir responsabilidade</button>
         
         <div class="popover" id="popoverTags">
           <div class="popover-title">Selecionar Etiquetas</div>
@@ -183,6 +217,7 @@
 
       <div class="detail-section-title">
         <span>☑ Plano de Ação</span>
+        <span id="detailPlanStatus" class="plan-status-badge neutral">Sem ações cadastradas</span>
       </div>
       <div class="detail-action-progress" id="detailActionProgress">
         <div class="progress-label">
@@ -269,6 +304,10 @@
       <div class="field">
         <label>Quem criou *</label>
         <input id="fCreator" type="email" readonly aria-readonly="true">
+      </div>
+      <div class="field">
+        <label>Responsável atual *</label>
+        <input id="fResponsible" readonly aria-readonly="true">
       </div>
       <div class="field">
         <label>Urgência *</label>

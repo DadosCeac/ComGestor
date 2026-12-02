@@ -312,3 +312,149 @@ test("somente admin apaga todos os cards e dados vinculados", async () => {
   });
   expect((await admin.query(api.usuarios.minhaSessao, {})).migracao_cards_locais_permitida).toBe(false);
 });
+
+test("minha sessão libera todos os quadros conforme o escopo de CARD_CRIAR", async () => {
+  const t = convexTest(schema, modules);
+  await t.mutation(internal.seed.carregar, {});
+
+  const configuracao = await t.run(async (ctx) => {
+    const usuario = await ctx.db
+      .query("usuarios")
+      .withIndex("by_email", (q) => q.eq("email", "fernando.maia@hc.fm.usp.br"))
+      .unique();
+    expect(usuario).toBeDefined();
+    const perfil = await ctx.db.get(usuario!.perfil_id);
+    expect(perfil).toBeDefined();
+    const vinculos = await ctx.db
+      .query("perfil_permissoes")
+      .withIndex("by_perfil_permissao", (q) => q.eq("perfil_id", perfil!._id))
+      .collect();
+    const porCodigo = new Map(
+      await Promise.all(vinculos.map(async (vinculo) => {
+        const permissao = await ctx.db.get(vinculo.permissao_id);
+        return [permissao?.codigo, vinculo._id] as const;
+      }))
+    );
+    return {
+      organizacaoId: usuario!.organizacao_id,
+      editarId: porCodigo.get("CARD_EDITAR"),
+      criarId: porCodigo.get("CARD_CRIAR"),
+    };
+  });
+  expect(configuracao.editarId).toBeDefined();
+  expect(configuracao.criarId).toBeDefined();
+
+  await t.run(async (ctx) => {
+    await ctx.db.insert("quadros", {
+      organizacao_id: configuracao.organizacaoId,
+      nome: "Quadro adicional",
+      cor: "#123456",
+      ordem: 99,
+      ativo: true,
+    });
+    await ctx.db.patch(configuracao.editarId!, { escopo: "TODOS" });
+  });
+
+  const gestor = await logar(t, "fernando.maia@hc.fm.usp.br");
+  const quadrosDoGestor = await gestor.query(api.usuarios.minhaSessao, {});
+  expect(quadrosDoGestor.quadros.map((quadro: { nome: string }) => quadro.nome)).toEqual(["Assistencial"]);
+
+  await t.run((ctx) => ctx.db.patch(configuracao.criarId!, { escopo: "TODOS" }));
+  const quadrosComCriacaoGlobal = await gestor.query(api.usuarios.minhaSessao, {});
+  expect(quadrosComCriacaoGlobal.quadros.map((quadro: { nome: string }) => quadro.nome)).toContain("Quadro adicional");
+});
+
+test("reordenar card persiste posição e status no Kanban", async () => {
+  const t = convexTest(schema, modules);
+  await t.mutation(internal.seed.carregar, {});
+  const thais = await logar(t, "thais.v@hc.fm.usp.br");
+  const quadroId = await t.run(async (ctx) =>
+    (await ctx.db.query("quadros").collect()).find((quadro) => quadro.nome === "Qualidade")!._id
+  );
+  const criarCard = (titulo: string) => thais.mutation(api.cards.persistirDoApp, {
+    quadro_id: quadroId,
+    titulo,
+    urgente: false,
+    visibilidade: "EQUIPE_INTEIRA",
+    suspenso_indeterminado: false,
+    dados_interface: { status: "A Fazer", title: titulo },
+  });
+  const primeiro = await criarCard("Primeiro");
+  const segundo = await criarCard("Segundo");
+
+  await thais.mutation(api.cards.reordenar, {
+    card_id: segundo,
+    status_nome: "A Fazer",
+    antes_de_card_id: primeiro,
+  });
+  await thais.mutation(api.cards.reordenar, {
+    card_id: segundo,
+    status_nome: "Em Andamento",
+  });
+
+  const resultado = await t.run(async (ctx) => ({
+    primeiro: await ctx.db.get(primeiro),
+    segundo: await ctx.db.get(segundo),
+    statusEmAndamento: await ctx.db.query("status")
+      .withIndex("by_codigo", (q) => q.eq("codigo", "EM_ANDAMENTO")).unique(),
+  }));
+  expect(resultado.segundo?.status_id).toBe(resultado.statusEmAndamento?._id);
+  expect(resultado.segundo?.ordem).toBe(1);
+  expect(resultado.primeiro?.ordem).toBe(2);
+  expect(await t.run((ctx) => ctx.db.query("eventos")
+    .withIndex("by_card_ocorrido", (q) => q.eq("card_id", segundo))
+    .collect())).toEqual(expect.arrayContaining([
+    expect.objectContaining({ tipo_evento: "CARD_MOVIDO" }),
+  ]));
+});
+
+test("compartilhar e atribuir responsabilidade por usuário libera acesso e retorna metadados", async () => {
+  const t = convexTest(schema, modules);
+  await t.mutation(internal.seed.carregar, {});
+  const thais = await logar(t, "thais.v@hc.fm.usp.br");
+  const pamela = await logar(t, "pamela.santos@hc.fm.usp.br");
+  const { quadroOrigem, quadroPamela, pamelaId } = await t.run(async (ctx) => {
+    const quadroOrigem = (await ctx.db.query("quadros").collect())
+      .find((quadro) => quadro.nome === "Qualidade")!._id;
+    const usuarioPamela = await ctx.db.query("usuarios")
+      .withIndex("by_email", (q) => q.eq("email", "pamela.santos@hc.fm.usp.br"))
+      .unique();
+    const areaPamela = await ctx.db.get(usuarioPamela!.area_id);
+    return {
+      quadroOrigem,
+      quadroPamela: areaPamela!.quadro_id,
+      pamelaId: usuarioPamela!._id,
+    };
+  });
+  const cardId = await thais.mutation(api.cards.persistirDoApp, {
+    quadro_id: quadroOrigem,
+    titulo: "Demanda compartilhada",
+    urgente: false,
+    visibilidade: "EQUIPE_INTEIRA",
+    suspenso_indeterminado: false,
+    dados_interface: { status: "A Fazer", title: "Demanda compartilhada" },
+  });
+
+  await thais.mutation(api.cards.compartilharComUsuario, {
+    card_id: cardId,
+    usuario_id: pamelaId,
+  });
+  const cardsByShare = await pamela.query(api.cards.listarPorQuadro, {
+    quadro_id: quadroPamela,
+  });
+  expect(cardsByShare.some((card: { _id: string }) => card._id === cardId)).toBe(true);
+
+  await thais.mutation(api.cards.atribuirResponsavel, {
+    card_id: cardId,
+    responsavel_id: pamelaId,
+  });
+
+  const cardsPamela = await pamela.query(api.cards.listarPorQuadro, {
+    quadro_id: quadroPamela,
+  });
+  const cardPamela = cardsPamela.find((card: { _id: string }) => card._id === cardId);
+  expect(cardPamela?.responsavel_atual).toMatchObject({ id: pamelaId, nome: "Pamela Santos" });
+  expect(cardPamela?.usuarios_compartilhados).toContainEqual(
+    expect.objectContaining({ id: pamelaId, nome: "Pamela Santos" })
+  );
+});

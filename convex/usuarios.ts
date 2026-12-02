@@ -27,7 +27,7 @@ export const minhaSessao = query({
       .withIndex("by_organizacao", (q) => q.eq("organizacao_id", sessao.usuario.organizacao_id))
       .collect();
     const podeVerTodosQuadros = sessao.perfil.codigo === "ADMIN" ||
-      Object.values(permissoes).includes("TODOS");
+      permissoes.CARD_CRIAR === "TODOS";
     const quadros = quadrosDaOrganizacao
       .filter((quadro) => quadro.ativo && (podeVerTodosQuadros || quadro._id === sessao.quadro_id))
       .map(({ _id, nome }) => ({ id: _id, nome }));

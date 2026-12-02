@@ -36,6 +36,9 @@
 
     if (!result || !response.ok || result.status !== "success") {
       const message = result?.errorMessage || `Falha na chamada Convex (HTTP ${response.status}).`;
+      if (/Could not find public function/i.test(message)) {
+        throw new Error("O recurso de sugestões ainda não está disponível no Convex publicado.");
+      }
       if (/not authenticated|unauthenticated|invalid.*token|token.*invalid/i.test(message)) {
         throw new Error("O Convex recusou o token de sessão do Clerk. Confira a integração Convex e os claims do token de sessão.");
       }
@@ -60,9 +63,16 @@
         ? documento.dados_interface
         : {};
       const areaOrigem = documento.quadro_nome || quadro.nome;
-      const areasCompartilhadas = areaOrigem === quadro.nome
-        ? dados.sharedWith || ""
-        : [dados.sharedWith, quadro.nome].filter(Boolean).join(", ");
+      const areasCompartilhadas = [
+        ...(documento.visibilidade === "PESSOAS_ESPECIFICAS"
+          ? []
+          : String(dados.sharedWith || "").split(",").map((area) => area.trim())),
+        ...(documento.areas_compartilhadas || []),
+      ].filter((area, index, list) => area && area !== "Equipe" && area !== areaOrigem && list.indexOf(area) === index);
+      const usuariosCompartilhados = [
+        ...String(dados.selectedUsers || "").split(",").map((nome) => nome.trim().replace(/^@/, "")),
+        ...(documento.usuarios_compartilhados || []).map((usuario) => usuario.nome),
+      ].filter((nome, index, list) => nome && list.indexOf(nome) === index);
       return {
         ...dados,
         id: idLocal++,
@@ -73,7 +83,11 @@
         area: areaOrigem,
         createdArea: dados.createdArea || areaOrigem,
         colorArea: dados.colorArea || areaOrigem,
-        sharedWith: areasCompartilhadas,
+        sharedWith: areasCompartilhadas.join(", "),
+        sharedAreas: areasCompartilhadas,
+        sharedUsers: usuariosCompartilhados,
+        responsible: documento.responsavel_atual?.nome || dados.responsible || areaOrigem,
+        _responsavelAtualId: documento.responsavel_atual?.id,
         urgencia: documento.urgente ? "Sim" : "Não",
         visibility: documento.visibilidade === "PESSOAS_ESPECIFICAS" ? "selected" : "area",
         status: dados.status || "A Fazer",
@@ -111,6 +125,14 @@
     });
   }
 
+  async function reordenarCard(cardId, statusNome, antesDeCardId) {
+    return callConvex("mutation", "cards:reordenar", {
+      card_id: cardId,
+      status_nome: statusNome,
+      antes_de_card_id: antesDeCardId,
+    });
+  }
+
   async function transferirCard(cardId, quadroDestino) {
     return callConvex("mutation", "cards:transferir", {
       card_id: cardId,
@@ -122,6 +144,20 @@
     return callConvex("mutation", "cards:compartilharComQuadro", {
       card_id: cardId,
       quadro_destino_id: quadroDestino.id,
+    });
+  }
+
+  async function compartilharComUsuario(cardId, usuarioId) {
+    return callConvex("mutation", "cards:compartilharComUsuario", {
+      card_id: cardId,
+      usuario_id: usuarioId,
+    });
+  }
+
+  async function atribuirResponsavel(cardId, usuarioId) {
+    return callConvex("mutation", "cards:atribuirResponsavel", {
+      card_id: cardId,
+      responsavel_id: usuarioId,
     });
   }
 
@@ -170,8 +206,11 @@
     listarSugestoes,
     minhaSessao,
     persistirCard,
+    reordenarCard,
     responderPesquisaSatisfacao,
     compartilharCard,
+    compartilharComUsuario,
+    atribuirResponsavel,
     temPermissao,
     transferirCard,
   };

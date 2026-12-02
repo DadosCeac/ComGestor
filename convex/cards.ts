@@ -133,19 +133,49 @@ export const listarPorQuadro = query({
       .query("compartilhamentos")
       .withIndex("by_usuario", (q) => q.eq("usuario_id", s.usuario._id))
       .collect();
+    const assignedToUser = await ctx.db.query("cards")
+      .withIndex("by_responsavel_atual", (q) => q.eq("responsavel_atual_id", s.usuario._id))
+      .collect();
     const extras = (await Promise.all(
       [...comps, ...sharesWithUser].map((c) => ctx.db.get(c.card_id))
     )).filter((c): c is Doc<"cards"> => !!c);
 
-    const unicos = new Map([...proprios, ...extras].map((c) => [c._id, c]));
+    const unicos = new Map([...proprios, ...extras, ...assignedToUser].map((c) => [c._id, c]));
     const visiveis: Doc<"cards">[] = [];
     for (const card of unicos.values()) if (await podeVerCard(ctx, s, card)) visiveis.push(card);
     return Promise.all(visiveis
       .sort((a, b) => a.ordem - b.ordem)
-      .map(async (card) => ({
-        ...card,
-        quadro_nome: (await ctx.db.get(card.quadro_id))?.nome ?? "",
-      })));
+      .map(async (card) => {
+        const [quadro, compartilhamentos] = await Promise.all([
+          ctx.db.get(card.quadro_id),
+          ctx.db.query("compartilhamentos")
+            .withIndex("by_card", (q) => q.eq("card_id", card._id))
+            .collect(),
+        ]);
+        const areasCompartilhadas = await Promise.all(compartilhamentos
+          .filter((item) => item.tipo_destino === "QUADRO" && item.quadro_id)
+          .map(async (item) => (await ctx.db.get(item.quadro_id!))?.nome)
+        );
+        const usuariosCompartilhados = await Promise.all(compartilhamentos
+          .filter((item) => item.tipo_destino === "USUARIO" && item.usuario_id)
+          .map(async (item) => {
+            const usuario = await ctx.db.get(item.usuario_id!);
+            return usuario ? { id: usuario._id, nome: usuario.nome } : null;
+          })
+        );
+        const responsavel = card.responsavel_atual_id
+          ? await ctx.db.get(card.responsavel_atual_id)
+          : null;
+        return {
+          ...card,
+          quadro_nome: quadro?.nome ?? "",
+          areas_compartilhadas: areasCompartilhadas.filter((nome): nome is string => !!nome),
+          usuarios_compartilhados: usuariosCompartilhados.filter((usuario) => usuario !== null),
+          responsavel_atual: responsavel
+            ? { id: responsavel._id, nome: responsavel.nome }
+            : null,
+        };
+      }));
   },
 });
 
@@ -517,6 +547,70 @@ export const persistirDoApp = mutation({
   },
 });
 
+export const reordenar = mutation({
+  args: {
+    card_id: v.id("cards"),
+    status_nome: v.string(),
+    antes_de_card_id: v.optional(v.id("cards")),
+  },
+  handler: async (ctx, { card_id, status_nome, antes_de_card_id }) => {
+    const sessao = await usuarioAtual(ctx);
+    const card = await ctx.db.get(card_id);
+    if (!card || card.organizacao_id !== sessao.usuario.organizacao_id) {
+      throw new Error("Card não encontrado nesta organização.");
+    }
+    if (!(await podeEditarCard(ctx, sessao, card))) {
+      throw new Error("Sem permissão para mover este card.");
+    }
+
+    const status = (await ctx.db.query("status").collect()).find((item) =>
+      item.ativo && item.nome.toLocaleLowerCase() === status_nome.toLocaleLowerCase()
+    );
+    if (!status) throw new Error("Status do card não cadastrado.");
+
+    const coluna = await ctx.db.query("cards")
+      .withIndex("by_quadro_status_ordem", (q) =>
+        q.eq("quadro_id", card.quadro_id).eq("status_id", status._id)
+      )
+      .collect();
+    const demaisCards = coluna.filter((item) => item._id !== card._id);
+    let indice = demaisCards.length;
+    if (antes_de_card_id) {
+      const indiceAlvo = demaisCards.findIndex((item) => item._id === antes_de_card_id);
+      if (indiceAlvo >= 0) indice = indiceAlvo;
+    }
+    demaisCards.splice(indice, 0, card);
+
+    const statusAnterior = card.status_id;
+    const agora = Date.now();
+    for (let i = 0; i < demaisCards.length; i++) {
+      const item = demaisCards[i];
+      await ctx.db.patch(item._id, {
+        ordem: i + 1,
+        ...(item._id === card._id ? {
+          status_id: status._id,
+          suspenso_indeterminado: status.nome === "Suspenso",
+          suspenso_desde: status.nome === "Suspenso" ? card.suspenso_desde ?? agora : undefined,
+          atualizado_em: agora,
+        } : {}),
+      });
+    }
+    await ctx.db.insert("eventos", {
+      card_id: card._id,
+      ator_id: sessao.usuario._id,
+      ator_nome: sessao.usuario.nome,
+      tipo_evento: "CARD_MOVIDO",
+      status_anterior_id: statusAnterior,
+      status_novo_id: status._id,
+      descricao: statusAnterior === status._id
+        ? "Card reordenado no Kanban"
+        : `Card movido para ${status.nome}`,
+      ocorrido_em: agora,
+    });
+    return card._id;
+  },
+});
+
 export const transferir = mutation({
   args: {
     card_id: v.id("cards"),
@@ -623,6 +717,106 @@ export const compartilharComQuadro = mutation({
       ator_nome: sessao.usuario.nome,
       tipo_evento: "COMPARTILHADO",
       descricao: `Card compartilhado com o quadro ${destino.nome}`,
+      ocorrido_em: agora,
+    });
+    return card._id;
+  },
+});
+
+export const compartilharComUsuario = mutation({
+  args: {
+    card_id: v.id("cards"),
+    usuario_id: v.id("usuarios"),
+  },
+  handler: async (ctx, { card_id, usuario_id }) => {
+    const sessao = await usuarioAtual(ctx);
+    const escopo = await exigir(ctx, sessao, "COMPARTILHAMENTO_GERENCIAR");
+    const [card, destinatario] = await Promise.all([
+      ctx.db.get(card_id),
+      ctx.db.get(usuario_id),
+    ]);
+    if (!card || card.organizacao_id !== sessao.usuario.organizacao_id) {
+      throw new Error("Card não encontrado nesta organização.");
+    }
+    if (!destinatario || !destinatario.ativo || destinatario.organizacao_id !== sessao.usuario.organizacao_id) {
+      throw new Error("O usuário selecionado não está ativo nesta organização.");
+    }
+    if (!(await podeVerCard(ctx, sessao, card))) throw new Error("Sem acesso a este card.");
+    if (escopo === "PROPRIO" && card.criado_por_id !== sessao.usuario._id) {
+      throw new Error("Seu perfil só pode compartilhar cards próprios.");
+    }
+    if (escopo === "QUADRO" && card.quadro_id !== sessao.quadro_id) {
+      throw new Error("Seu perfil só pode compartilhar cards do seu quadro.");
+    }
+
+    const compartilhamentos = await ctx.db.query("compartilhamentos")
+      .withIndex("by_card", (q) => q.eq("card_id", card._id))
+      .collect();
+    const existente = compartilhamentos.find((item) =>
+      item.tipo_destino === "USUARIO" && item.usuario_id === destinatario._id
+    );
+    const agora = Date.now();
+    if (existente) {
+      await ctx.db.patch(existente._id, { nivel_acesso: "LEITURA" });
+    } else {
+      await ctx.db.insert("compartilhamentos", {
+        card_id: card._id,
+        tipo_destino: "USUARIO",
+        usuario_id: destinatario._id,
+        nivel_acesso: "LEITURA",
+        criado_por_id: sessao.usuario._id,
+        criado_em: agora,
+      });
+    }
+    await ctx.db.insert("eventos", {
+      card_id: card._id,
+      ator_id: sessao.usuario._id,
+      ator_nome: sessao.usuario.nome,
+      tipo_evento: "COMPARTILHADO",
+      descricao: `Card compartilhado com ${destinatario.nome}`,
+      ocorrido_em: agora,
+    });
+    return card._id;
+  },
+});
+
+export const atribuirResponsavel = mutation({
+  args: {
+    card_id: v.id("cards"),
+    responsavel_id: v.union(v.id("usuarios"), v.null()),
+  },
+  handler: async (ctx, { card_id, responsavel_id }) => {
+    const sessao = await usuarioAtual(ctx);
+    const card = await ctx.db.get(card_id);
+    if (!card || card.organizacao_id !== sessao.usuario.organizacao_id) {
+      throw new Error("Card não encontrado nesta organização.");
+    }
+    await exigir(ctx, sessao, "CARD_EDITAR");
+    if (!(await podeEditarCard(ctx, sessao, card))) throw new Error("Sem permissão para alterar o responsável.");
+
+    const responsavel = responsavel_id ? await ctx.db.get(responsavel_id) : null;
+    if (responsavel_id && (
+      !responsavel ||
+      !responsavel.ativo ||
+      responsavel.organizacao_id !== sessao.usuario.organizacao_id
+    )) {
+      throw new Error("O responsável selecionado não está ativo nesta organização.");
+    }
+    if ((card.responsavel_atual_id ?? null) === responsavel_id) return card._id;
+
+    const agora = Date.now();
+    await ctx.db.patch(card._id, {
+      responsavel_atual_id: responsavel_id ?? undefined,
+      atualizado_em: agora,
+    });
+    await ctx.db.insert("eventos", {
+      card_id: card._id,
+      ator_id: sessao.usuario._id,
+      ator_nome: sessao.usuario.nome,
+      tipo_evento: "CARD_EDITADO",
+      descricao: responsavel
+        ? `Responsável atual alterado para ${responsavel.nome}`
+        : "Responsável atual definido como a área do quadro",
       ocorrido_em: agora,
     });
     return card._id;

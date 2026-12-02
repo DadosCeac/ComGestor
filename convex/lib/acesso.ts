@@ -76,6 +76,8 @@ export async function podeVerCard(
 
   const uid = s.usuario._id;
 
+  if (card.responsavel_atual_id === uid) return true;
+
   // Cards de pessoas específicas só são visíveis para pessoas autorizadas.
   if (card.visibilidade === "PESSOAS_ESPECIFICAS") {
     if (
@@ -116,7 +118,9 @@ export async function podeVerCard(
     .collect();
 
   return comps.some(
-    (c) => c.tipo_destino === "QUADRO" && c.quadro_id === s.quadro_id
+    (c) =>
+      (c.tipo_destino === "QUADRO" && c.quadro_id === s.quadro_id) ||
+      (c.tipo_destino === "USUARIO" && c.usuario_id === uid)
   );
 }
 
@@ -140,6 +144,7 @@ export async function podeEditarCard(
   const uid = s.usuario._id;
 
   if (
+    card.responsavel_atual_id === uid ||
     card.criado_por_id === uid ||
     card.responsavel_conclusao_id === uid
   ) {
