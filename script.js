@@ -103,11 +103,28 @@ function addDays(dateStr, days) {
 function init() {
   const customTags = readStoredJSON('converge_v4_tags', {});
   TAG_COLORS = { ...TAG_COLORS, ...customTags };
+  initSidebarHover();
   renderAreaPills();
   document.getElementById('fArea').innerHTML = areasDisponiveis().map(a => `<option value="${a}">${a}</option>`).join('');
   renderSubareaOptions();
   renderTagOptions();
   render();
+}
+
+function setSidebarExpanded(expanded) {
+  const app = document.querySelector('.app');
+  app.classList.toggle('sidebar-collapsed', !expanded);
+}
+
+function initSidebarHover() {
+  if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+
+  const sidebar = document.querySelector('.sidebar');
+  setSidebarExpanded(false);
+  sidebar.addEventListener('mouseenter', () => setSidebarExpanded(true));
+  sidebar.addEventListener('mouseleave', () => setSidebarExpanded(false));
+
+  if (sidebar.matches(':hover')) setSidebarExpanded(true);
 }
 
 function areasDisponiveis() {

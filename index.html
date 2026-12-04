@@ -24,13 +24,27 @@
 
 <div class="app">
   <aside class="sidebar">
-    <div class="logo"><div class="logo-mark">C</div><span>CONVERGE</span></div>
+    <div class="sidebar-header">
+      <div class="logo"><div class="logo-mark">C</div><span class="logo-name">CONVERGE</span></div>
+    </div>
     <div class="nav-title">Navegação</div>
-    <nav class="nav">
-      <button class="active" id="btnMainBoard" onclick="showMainBoard()">▦ <span>Quadros de Ação</span></button>
-      <button id="btnMyActions" onclick="showMyActions()">✓ <span>Minhas ações</span><span id="myActionsBadge" class="nav-badge" aria-hidden="true" hidden></span></button>
-      <button id="btnTimeline" data-requires-permission="EVENTO_VISUALIZAR" onclick="showTimeline()">▤ <span>Linha do tempo</span></button>
-      <button id="btnSuggestions" onclick="showSuggestions()">✧ <span>Sugestão</span></button>
+    <nav class="nav" id="mainNavigation">
+      <button class="active" id="btnMainBoard" aria-label="Quadros de Ação" data-tooltip="Quadros de Ação" onclick="showMainBoard()">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
+        <span>Quadros de Ação</span>
+      </button>
+      <button id="btnMyActions" aria-label="Minhas ações" data-tooltip="Minhas ações" onclick="showMyActions()">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>
+        <span>Minhas ações</span><span id="myActionsBadge" class="nav-badge" aria-hidden="true" hidden></span>
+      </button>
+      <button id="btnTimeline" aria-label="Linha do tempo" data-tooltip="Linha do tempo" data-requires-permission="EVENTO_VISUALIZAR" onclick="showTimeline()">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+        <span>Linha do tempo</span>
+      </button>
+      <button id="btnSuggestions" aria-label="Sugestão" data-tooltip="Sugestão" onclick="showSuggestions()">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 1.7 6.3L20 11l-6.3 1.7L12 19l-1.7-6.3L4 11l6.3-1.7L12 3Z"/><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z"/></svg>
+        <span>Sugestão</span>
+      </button>
     </nav>
   </aside>
 
