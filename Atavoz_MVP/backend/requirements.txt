@@ -1,0 +1,10 @@
+fastapi==0.115.12
+uvicorn[standard]==0.34.2
+python-multipart==0.0.20
+# Opcional para transcrição local:
+faster-whisper==1.1.1
+# faster-whisper 1.1.1 uses PyAV's metadata_errors option, removed in PyAV 19.
+av>=11,<19
+requests>=2.32,<3
+python-dotenv>=1.0,<2
+PyJWT[crypto]>=2.10,<3

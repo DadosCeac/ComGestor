@@ -676,6 +676,13 @@ function render() {
   if (quickFilterBar) {
     quickFilterBar.hidden = isArchivedView || isMyActionsView || isTimelineView || isSuggestionView;
   }
+  const isActionBoardPage = !isArchivedView && !isMyActionsView && !isTimelineView && !isSuggestionView;
+  document.body.classList.toggle('action-board-page', isActionBoardPage);
+  if (!isActionBoardPage && document.body.classList.contains('atavoz-open')) {
+    document.body.classList.remove('atavoz-open');
+    document.getElementById('atavozPanel')?.setAttribute('aria-hidden', 'true');
+    document.getElementById('atavozLaunch')?.setAttribute('aria-expanded', 'false');
+  }
   document.body.classList.toggle('my-actions-page', isMyActionsView);
   if (isSuggestionView) {
     renderSuggestions();

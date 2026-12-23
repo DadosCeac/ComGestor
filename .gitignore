@@ -14,3 +14,4 @@ vitest.config.mts.timestamp-*.mjs
 vitest.config.cts.timestamp-*.mjs
 .env.*
 !.env.example
+Atavoz_MVP/.vscode/

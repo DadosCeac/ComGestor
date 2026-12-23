@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="atavoz-api-url" content="http://127.0.0.1:8001">
   <title>Converge — Gerenciador de Quadros e Planos de Ação</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=atavoz-integrated-20261223-2">
   <!-- Clerk UI -->
   <script
     defer
@@ -70,6 +71,7 @@
       <div class="search">
         <input id="search" placeholder="Buscar por ação, título ou responsável..." oninput="render()">
       </div>
+      <button class="atavoz-launch" id="atavozLaunch" type="button" aria-controls="atavozPanel" aria-expanded="false"><span aria-hidden="true">🎙</span> Atavoz</button>
       <button class="primary" data-requires-permission="CARD_CRIAR" onclick="openForm()">＋ Novo Card</button>
     </div>
     <div class="quick-filter-bar" id="quickFilterBar" aria-label="Filtros rápidos">
@@ -356,9 +358,16 @@
   </div>
 </aside>
 
+<aside class="atavoz-panel" id="atavozPanel" aria-label="Atavoz" aria-hidden="true">
+  <header class="atavoz-panel-head"><div class="atavoz-brand"><span class="atavoz-mark">◖</span><div><h2>Atavoz</h2><p>Grave, transcreva e transforme suas reuniões em atas.</p></div></div><button class="atavoz-close" id="atavozClose" aria-label="Fechar Atavoz">×</button></header>
+  <nav class="atavoz-tabs" aria-label="Atavoz"><button class="selected" data-atavoz-tab="record">♩&nbsp; Gravar</button><button data-atavoz-tab="minutes">▤&nbsp; Minhas Atas</button></nav>
+  <section class="atavoz-view" id="atavozRecordView"><label class="atavoz-label" for="atavozTitle">Nome da reunião</label><input id="atavozTitle" placeholder="Ex.: Reunião semanal"><label class="atavoz-label" for="atavozOrganizer">Responsável</label><input id="atavozOrganizer" placeholder="Quem está conduzindo?"><label class="atavoz-calendar-option"><input id="atavozCalendarEvent" type="checkbox"> Preparar evento no Google Agenda</label><small id="atavozCalendarStatus" class="atavoz-calendar-status"></small><p class="atavoz-consent">Informe os participantes e confirme a autorização antes de gravar.</p><div class="atavoz-recorder"><button class="atavoz-mic" id="atavozMic" aria-label="Iniciar gravação">🎙</button><strong id="atavozTimer">Clique para gravar</strong><small id="atavozHint">ou use o atalho&nbsp; ⌘ + G</small></div><button class="atavoz-stop" id="atavozStop" disabled>Finalizar gravação</button><p class="atavoz-message" id="atavozMessage" role="status"></p><a class="atavoz-integration" href="./Atavoz_MVP/README.md" target="_blank" rel="noopener"><strong>✦&nbsp; Integração com ComGestor</strong><span>Conecte suas atas diretamente com os planos de ação.</span><b>→</b></a><a class="atavoz-help" href="./Atavoz_MVP/README.md" target="_blank" rel="noopener">ⓘ&nbsp; Saiba mais sobre o Atavoz ↗</a></section>
+  <section class="atavoz-view" id="atavozMinutesView" hidden><div class="atavoz-minutes-head"><h3>Reuniões registradas</h3><button id="atavozRefresh" type="button">Atualizar</button></div><p class="atavoz-empty" id="atavozEmpty">Nenhuma reunião registrada ainda.</p><div id="atavozRecordings"></div><a class="atavoz-help" href="./Atavoz_MVP/README.md" target="_blank" rel="noopener">Saiba mais sobre o Atavoz ↗</a></section>
+</aside><button class="atavoz-scrim" id="atavozScrim" aria-label="Fechar Atavoz"></button>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="./comgestor-client.js" defer></script>
 <script src="./script.js" defer></script>
+<script src="./atavoz-widget.js?v=atavoz-integrated-20261223-2" defer></script>
 </body>
 </html>

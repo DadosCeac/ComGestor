@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Atavoz | Reuniões inteligentes</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <main id="auth-required" class="auth-shell">
+    <section class="card auth-card">
+      <p class="eyebrow">ACESSO SEGURO</p>
+      <h1>Entre no <em>Atavoz.</em></h1>
+      <p class="lead">Use sua conta para acessar reuniões e conectar o Google Agenda.</p>
+      <div id="clerk-sign-in"></div>
+      <p id="auth-message" class="message" role="status"></p>
+    </section>
+  </main>
+  <div id="app-content" hidden>
+  <aside class="sidebar">
+    <a class="brand" href="/"><span class="brand-icon">A</span> ATAVOZ</a>
+    <p class="nav-caption">NAVEGAÇÃO</p>
+    <a class="nav-item active" href="#meeting-history"><span>▦</span> Reuniões</a>
+    <a class="nav-item" href="#recorder"><span>◉</span> Nova gravação</a>
+    <a class="nav-item" href="#google-events"><span>▣</span> Google Agenda</a>
+    <div class="sidebar-bottom"><span class="status-dot"></span> Seu espaço de reuniões</div>
+  </aside>
+  <header class="topbar">
+    <div class="top-actions"><span class="top-label">ATAVOZ · REUNIÕES INTELIGENTES</span><div id="clerk-user-button"></div></div>
+  </header>  <main class="container">
+    <section class="hero">
+      <p class="eyebrow">GESTÃO INTELIGENTE DE REUNIÕES</p>
+      <h1>Da conversa à<br><em>ata organizada.</em></h1>
+      <p class="lead">Grave reuniões, armazene os áudios e consulte as transcrições em um só lugar.</p>
+      <p class="notice"><strong>Antes de gravar:</strong> informe os participantes e confirme que a gravação foi autorizada.</p>
+      <div id="google-status" class="google-status">
+        <span>Google Agenda: verificando...</span>
+      </div>
+    </section>
+
+    <section id="recorder" class="recorder card">
+      <div class="card-head">
+        <div><p class="eyebrow">NOVA REUNIÃO</p><h2>Gravador</h2></div>
+        <span id="status" class="pill">Pronto</span>
+      </div>
+      <label for="title">Nome da reunião</label>
+      <input id="title" placeholder="Ex.: Reunião semanal do setor">
+      <label for="organizer">Responsável</label>
+      <input id="organizer" placeholder="Nome de quem está conduzindo">
+      <label class="checkbox-row">
+        <input id="create-google-event" type="checkbox">
+        Preparar evento no Google Agenda ao finalizar (revisar e salvar)
+      </label>
+      <div class="record-display">
+        <span id="indicator" class="indicator"></span>
+        <div><strong id="timer">00:00</strong><small id="hint">Aguardando início da gravação</small></div>
+      </div>
+      <div class="button-row">
+        <button id="start" class="primary">● Iniciar gravação</button>
+        <button id="stop" class="secondary" disabled>Finalizar</button>
+      </div>
+      <p class="helper">O navegador solicitará acesso ao microfone. Mantenha a página aberta até finalizar o envio.</p>
+      <p id="message" class="message" role="status"></p>
+    </section>
+
+    <section id="meeting-history" class="history">
+      <div class="history-head">
+        <div><p class="eyebrow">ARQUIVO</p><h2>Reuniões registradas</h2><p class="helper">Abra uma reunião para ver a transcrição ou solicitar uma.</p></div>
+        <button id="refresh" class="link-button">Atualizar ↻</button>
+      </div>
+      <div id="meetings" class="meeting-grid"><div class="empty">Nenhuma reunião registrada ainda.</div></div>
+    </section>
+
+    <section id="google-events-section" class="history">
+      <div class="history-head">
+        <div><p class="eyebrow">GOOGLE AGENDA</p><h2>Próximos eventos</h2></div>
+        <button id="refresh-google" class="link-button" disabled>Sincronizar agenda</button>
+      </div>
+      <div id="google-events" class="meeting-grid"><div class="empty">A listagem automática exige uma conexão OAuth do Google.</div></div>
+    </section>
+  </main>
+  <footer>ATAVOZ · Protótipo inicial · Não utilizar com dados reais sem aprovação institucional.</footer>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
