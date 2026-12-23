@@ -201,10 +201,14 @@ export const apagarTodos = mutation({
     await ctx.db.patch(sessao.usuario.organizacao_id, {
       bloquear_migracao_cards_locais: true,
     });
-    const card = await ctx.db.query("cards").first();
+    const card = await ctx.db
+      .query("cards")
+      .withIndex("by_organizacao", (q) => q.eq("organizacao_id", sessao.usuario.organizacao_id))
+      .first();
     if (!card) return { limpezaIniciada: false };
 
     await ctx.scheduler.runAfter(0, internal.cards.apagarLote, {
+      organizacao_id: sessao.usuario.organizacao_id,
       card_id: card._id,
       fase: "anexos",
     });
@@ -214,6 +218,7 @@ export const apagarTodos = mutation({
 
 export const apagarLote = internalMutation({
   args: {
+    organizacao_id: v.id("organizacoes"),
     card_id: v.optional(v.id("cards")),
     fase: v.union(
       v.literal("cards"),
@@ -226,20 +231,28 @@ export const apagarLote = internalMutation({
       v.literal("eventos"),
     ),
   },
-  handler: async (ctx, { card_id, fase }) => {
+  handler: async (ctx, { organizacao_id, card_id, fase }) => {
     if (fase === "cards") {
-      const proximo = await ctx.db.query("cards").first();
+      if (!organizacao_id) return;
+      const proximo = await ctx.db
+        .query("cards")
+        .withIndex("by_organizacao", (q) => q.eq("organizacao_id", organizacao_id))
+        .first();
       if (!proximo) return;
       await ctx.scheduler.runAfter(0, internal.cards.apagarLote, {
+        organizacao_id,
         card_id: proximo._id,
         fase: "anexos",
       });
       return;
     }
 
-    if (!card_id || !(await ctx.db.get(card_id))) return;
+    if (!card_id) return;
+    const card = await ctx.db.get(card_id);
+    if (!card || card.organizacao_id !== organizacao_id) return;
     const agendarFase = async (proximaFase: (typeof fasesLimpeza)[number]) => {
       await ctx.scheduler.runAfter(0, internal.cards.apagarLote, {
+        organizacao_id,
         card_id,
         fase: proximaFase,
       });
@@ -328,7 +341,10 @@ export const apagarLote = internalMutation({
         return;
       }
       await ctx.db.delete(card_id);
-      await ctx.scheduler.runAfter(0, internal.cards.apagarLote, { fase: "cards" });
+      await ctx.scheduler.runAfter(0, internal.cards.apagarLote, {
+        organizacao_id,
+        fase: "cards",
+      });
     }
   },
 });

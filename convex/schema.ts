@@ -106,6 +106,7 @@ export default defineSchema({
     atualizado_em: v.number(),
   })
     .index("by_quadro_status_ordem", ["quadro_id", "status_id", "ordem"])
+    .index("by_organizacao", ["organizacao_id"])
     .index("by_criado_por", ["criado_por_id"])
     .index("by_responsavel_atual", ["responsavel_atual_id"])
     .index("by_subarea", ["subarea_id"]),
